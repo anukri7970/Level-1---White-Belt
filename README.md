@@ -110,30 +110,3 @@ http://localhost:5173/
 |---|---|
 | ![Transaction verified](screenshots/verified.png) | ![Balance updated](screenshots/success%26balance_updated.png) |
 
----
-
-## Submission Checklist
-
-- [x] Public GitHub repository
-- [x] Live deployment on Vercel
-- [x] README with project description
-- [x] Setup instructions (run locally)
-- [x] Screenshot — wallet connected state
-- [x] Screenshot — balance displayed
-- [x] Screenshot — successful testnet transaction (wallet signature)
-- [x] Screenshot — transaction result shown to user
-- [x] Freighter wallet connect / disconnect
-- [x] Stellar Testnet network verification
-- [x] XLM balance fetch and display
-- [x] Friendbot funding helper
-- [x] Validated XLM payment form
-- [x] Freighter transaction signing
-- [x] Horizon transaction submission
-- [x] Transaction hash and Stellar Expert link shown on success
-- [x] Error and failure feedback
-
----
-
-## License
-
-MIT
