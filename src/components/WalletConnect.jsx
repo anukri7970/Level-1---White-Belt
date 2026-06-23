@@ -1,23 +1,21 @@
-import React from 'react';
-
 function WalletConnect({ pubKey, onConnect, onDisconnect, loading }) {
   if (pubKey) {
     return (
-      <button onClick={onDisconnect} style={{ width: '100%', backgroundColor: '#ef4444' }}>
+      <button className="wallet-button disconnect-button" onClick={onDisconnect} type="button">
         Disconnect Wallet
       </button>
-    );
+    )
   }
 
   return (
-    <button onClick={onConnect} disabled={loading} style={{ width: '100%' }}>
+    <button className="wallet-button" onClick={onConnect} disabled={loading} type="button">
       {loading ? (
-        <><span className="spinner" style={{ marginRight: '8px' }}></span> Connecting...</>
+        <><span className="spinner" /> Connecting...</>
       ) : (
-        "Connect Freighter Wallet"
+        'Connect Freighter Wallet'
       )}
     </button>
-  );
+  )
 }
 
-export default WalletConnect;
+export default WalletConnect

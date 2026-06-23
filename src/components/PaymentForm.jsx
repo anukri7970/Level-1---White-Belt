@@ -1,118 +1,174 @@
-import React, { useState } from 'react';
-import { TransactionBuilder, Networks, Asset, Operation } from '@stellar/stellar-sdk';
-import { signTransaction } from '@stellar/freighter-api';
+import { useState } from 'react'
+import { signTransaction } from '@stellar/freighter-api'
+import {
+  Asset,
+  BASE_FEE,
+  Networks,
+  Operation,
+  StrKey,
+  TransactionBuilder,
+} from '@stellar/stellar-sdk'
+
+const EXPLORER_TX_URL = 'https://stellar.expert/explorer/testnet/tx'
+
+function getErrorMessage(error) {
+  if (error?.response?.data?.extras?.result_codes) {
+    const codes = error.response.data.extras.result_codes
+    return `Transaction failed: ${JSON.stringify(codes)}`
+  }
+
+  return error?.message || 'Transaction failed. Check the destination and try again.'
+}
+
+function validatePayment(destination, amount, source) {
+  const trimmedDestination = destination.trim()
+  const numericAmount = Number(amount)
+
+  if (!StrKey.isValidEd25519PublicKey(trimmedDestination)) {
+    return 'Enter a valid Stellar public key that starts with G.'
+  }
+
+  if (trimmedDestination === source) {
+    return 'Destination must be different from the connected wallet.'
+  }
+
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    return 'Enter an XLM amount greater than 0.'
+  }
+
+  if (!/^\d+(\.\d{1,7})?$/.test(amount.trim())) {
+    return 'Stellar payments support up to 7 decimal places.'
+  }
+
+  return null
+}
 
 function PaymentForm({ pubKey, server, onTransactionSuccess }) {
-  const [destination, setDestination] = useState('');
-  const [amount, setAmount] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [status, setStatus] = useState(null);
+  const [destination, setDestination] = useState('')
+  const [amount, setAmount] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [status, setStatus] = useState(null)
 
   const handleSend = async (e) => {
-    e.preventDefault();
-    if (!destination || !amount) {
-      setStatus({ type: 'error', message: 'Please fill out all fields.' });
-      return;
+    e.preventDefault()
+
+    const validationError = validatePayment(destination, amount, pubKey)
+    if (validationError) {
+      setStatus({ type: 'error', message: validationError })
+      return
     }
 
-    setLoading(true);
-    setStatus(null);
+    setLoading(true)
+    setStatus({ type: 'pending', message: 'Waiting for Freighter signature...' })
 
     try {
-      // 1. Get the source account details
-      const sourceAccount = await server.loadAccount(pubKey);
+      const sourceAccount = await server.loadAccount(pubKey)
 
-      // 2. Build the transaction
       const transaction = new TransactionBuilder(sourceAccount, {
-        fee: '100', // Basic fee
+        fee: BASE_FEE,
         networkPassphrase: Networks.TESTNET,
       })
-      .addOperation(Operation.payment({
-        destination: destination,
-        asset: Asset.native(),
-        amount: amount.toString(),
-      }))
-      .setTimeout(30)
-      .build();
+        .addOperation(
+          Operation.payment({
+            destination: destination.trim(),
+            asset: Asset.native(),
+            amount: amount.trim(),
+          }),
+        )
+        .setTimeout(180)
+        .build()
 
-      // 3. Request signature from Freighter
-      const xdr = transaction.toXDR();
-      const signedTransactionXDR = await signTransaction(xdr, {
-        network: 'TESTNET'
-      });
+      const signed = await signTransaction(transaction.toXDR(), {
+        address: pubKey,
+        networkPassphrase: Networks.TESTNET,
+      })
 
-      // 4. Submit to Horizon
-      const tx = TransactionBuilder.fromXDR(signedTransactionXDR, Networks.TESTNET);
-      const result = await server.submitTransaction(tx);
-      
-      setStatus({ 
-        type: 'success', 
-        message: 'Transaction Successful!', 
-        hash: result.hash 
-      });
-      setDestination('');
-      setAmount('');
-      onTransactionSuccess();
+      if (signed.error || !signed.signedTxXdr) {
+        throw new Error(signed.error?.message || 'Freighter did not return a signed transaction.')
+      }
+
+      setStatus({ type: 'pending', message: 'Submitting transaction to Stellar Testnet...' })
+
+      const signedTransaction = TransactionBuilder.fromXDR(
+        signed.signedTxXdr,
+        Networks.TESTNET,
+      )
+      const result = await server.submitTransaction(signedTransaction)
+
+      setStatus({
+        type: 'success',
+        message: 'Payment sent on Stellar Testnet.',
+        hash: result.hash,
+      })
+      setDestination('')
+      setAmount('')
+      onTransactionSuccess()
 
     } catch (error) {
-      console.error(error);
-      setStatus({ type: 'error', message: error.message || 'Transaction failed.' });
+      setStatus({ type: 'error', message: getErrorMessage(error) })
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  };
+  }
 
   return (
-    <div style={{ marginTop: '1.5rem', textAlign: 'left' }}>
-      <h3 style={{ borderBottom: '1px solid rgba(255,255,255,0.1)', paddingBottom: '0.5rem' }}>Send XLM</h3>
+    <div className="payment-panel">
+      <div className="section-heading">
+        <span className="label">Transaction flow</span>
+        <h2>Send testnet XLM</h2>
+      </div>
+
       <form onSubmit={handleSend}>
         <div className="form-group">
-          <label>Destination Address (Testnet)</label>
-          <input 
-            type="text" 
-            placeholder="G..." 
-            value={destination} 
-            onChange={e => setDestination(e.target.value)} 
+          <label htmlFor="destination">Destination address</label>
+          <input
+            id="destination"
+            type="text"
+            inputMode="text"
+            autoComplete="off"
+            placeholder="G..."
+            value={destination}
+            onChange={(event) => setDestination(event.target.value)}
           />
         </div>
+
         <div className="form-group">
-          <label>Amount (XLM)</label>
-          <input 
-            type="number" 
+          <label htmlFor="amount">Amount (XLM)</label>
+          <input
+            id="amount"
+            type="number"
+            min="0"
             step="0.0000001"
-            placeholder="0.0" 
-            value={amount} 
-            onChange={e => setAmount(e.target.value)} 
+            placeholder="1.0000000"
+            value={amount}
+            onChange={(event) => setAmount(event.target.value)}
           />
         </div>
-        
+
         {status && (
-          <div style={{ marginBottom: '1rem', padding: '0.5rem', background: 'rgba(0,0,0,0.2)', borderRadius: '4px' }}>
+          <div className={`transaction-status status-${status.type}`} role="status">
+            <strong>{status.message}</strong>
             {status.type === 'success' ? (
-              <div>
-                <span className="success-text">{status.message}</span>
-                <br/>
+              <>
+                <code>{status.hash}</code>
                 <a 
-                  href={`https://stellar.expert/explorer/testnet/tx/${status.hash}`} 
+                  href={`${EXPLORER_TX_URL}/${status.hash}`}
                   target="_blank" 
                   rel="noopener noreferrer"
-                  style={{ color: '#3b82f6', fontSize: '0.9em' }}
                 >
-                  View on Stellar Expert
+                  View transaction
                 </a>
-              </div>
-            ) : (
-              <span className="error-text">{status.message}</span>
-            )}
+              </>
+            ) : null}
           </div>
         )}
 
-        <button type="submit" disabled={loading} style={{ width: '100%', backgroundColor: '#3b82f6' }}>
-          {loading ? 'Processing...' : 'Send Payment'}
+        <button className="primary-button" type="submit" disabled={loading}>
+          {loading ? 'Processing...' : 'Send XLM'}
         </button>
       </form>
     </div>
-  );
+  )
 }
 
-export default PaymentForm;
+export default PaymentForm

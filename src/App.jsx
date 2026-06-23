@@ -1,93 +1,225 @@
-import { useState, useEffect } from 'react'
-import { isConnected, getPublicKey, signTransaction } from '@stellar/freighter-api'
-import { Horizon } from '@stellar/stellar-sdk'
+import { useCallback, useState } from 'react'
+import {
+  getNetworkDetails,
+  isConnected,
+  requestAccess,
+} from '@stellar/freighter-api'
+import { Horizon, Networks } from '@stellar/stellar-sdk'
 import WalletConnect from './components/WalletConnect'
 import PaymentForm from './components/PaymentForm'
 import './App.css'
 
-const server = new Horizon.Server("https://horizon-testnet.stellar.org")
+const HORIZON_URL = 'https://horizon-testnet.stellar.org'
+const FRIEND_BOT_URL = 'https://friendbot.stellar.org'
+const EXPLORER_ACCOUNT_URL = 'https://stellar.expert/explorer/testnet/account'
 
-function App() {
-  const [pubKey, setPubKey] = useState("")
-  const [balance, setBalance] = useState(null)
-  const [loading, setLoading] = useState(false)
+const server = new Horizon.Server(HORIZON_URL)
 
-  // Fetch balance when pubKey changes
-  useEffect(() => {
-    if (pubKey) {
-      fetchBalance(pubKey)
-    } else {
-      setBalance(null)
-    }
-  }, [pubKey])
+function shortenAddress(address) {
+  if (!address) return ''
+  return `${address.slice(0, 8)}...${address.slice(-8)}`
+}
 
-  const fetchBalance = async (key) => {
-    try {
-      const account = await server.loadAccount(key)
-      const xlmBalance = account.balances.find(b => b.asset_type === 'native')
-      if (xlmBalance) {
-        setBalance(xlmBalance.balance)
-      } else {
-        setBalance("0")
-      }
-    } catch (error) {
-      console.error("Error fetching balance:", error)
-      setBalance("Error/Not Funded")
-    }
+function getErrorMessage(error) {
+  if (error?.response?.data?.extras?.result_codes) {
+    const codes = error.response.data.extras.result_codes
+    return `Transaction failed: ${JSON.stringify(codes)}`
   }
 
-  const handleConnect = async () => {
+  return error?.message || 'Something went wrong. Please try again.'
+}
+
+function App() {
+  const [pubKey, setPubKey] = useState('')
+  const [network, setNetwork] = useState(null)
+  const [balance, setBalance] = useState(null)
+  const [balanceState, setBalanceState] = useState('idle')
+  const [walletState, setWalletState] = useState('idle')
+  const [fundState, setFundState] = useState('idle')
+  const [notice, setNotice] = useState(null)
+
+  const isTestnet = network?.networkPassphrase === Networks.TESTNET
+
+  const fetchBalance = useCallback(async (key) => {
+    if (!key) return
+
+    setBalanceState('loading')
     try {
-      const connected = await isConnected()
-      if (connected) {
-        setLoading(true)
-        const key = await getPublicKey()
-        setPubKey(key)
-        setLoading(false)
+      const account = await server.loadAccount(key)
+      const xlmBalance = account.balances.find((item) => item.asset_type === 'native')
+      setBalance(xlmBalance?.balance ?? '0')
+      setBalanceState('ready')
+    } catch (error) {
+      if (error?.response?.status === 404) {
+        setBalance('0')
+        setBalanceState('unfunded')
+        return
+      }
+
+      setBalance(null)
+      setBalanceState('error')
+      setNotice({ type: 'error', message: getErrorMessage(error) })
+    }
+  }, [])
+
+  const handleConnect = async () => {
+    setWalletState('connecting')
+    setNotice(null)
+
+    try {
+      const connection = await isConnected()
+      if (connection.error || !connection.isConnected) {
+        throw new Error('Freighter wallet was not detected. Install Freighter and refresh this page.')
+      }
+
+      const networkDetails = await getNetworkDetails()
+      if (networkDetails.error) {
+        throw new Error(networkDetails.error.message || 'Could not read the active Freighter network.')
+      }
+
+      const access = await requestAccess()
+      if (access.error || !access.address) {
+        throw new Error(access.error?.message || 'Wallet access was not approved.')
+      }
+
+      setNetwork(networkDetails)
+      setPubKey(access.address)
+
+      if (networkDetails.networkPassphrase !== Networks.TESTNET) {
+        setBalance(null)
+        setBalanceState('blocked')
+        setNotice({
+          type: 'error',
+          message: 'Switch Freighter to Stellar Testnet before sending payments.',
+        })
       } else {
-        alert("Freighter wallet not found! Please install the Freighter extension.")
+        await fetchBalance(access.address)
       }
     } catch (error) {
-      console.error(error)
-      setLoading(false)
+      setNotice({ type: 'error', message: getErrorMessage(error) })
+    } finally {
+      setWalletState('idle')
     }
   }
 
   const handleDisconnect = () => {
-    setPubKey("")
+    setPubKey('')
+    setNetwork(null)
     setBalance(null)
+    setBalanceState('idle')
+    setNotice(null)
+  }
+
+  const handleFundWallet = async () => {
+    if (!pubKey) return
+
+    setFundState('funding')
+    setNotice(null)
+
+    try {
+      const response = await fetch(`${FRIEND_BOT_URL}?addr=${encodeURIComponent(pubKey)}`)
+      if (!response.ok) {
+        throw new Error('Friendbot could not fund this account. It may already be funded.')
+      }
+
+      await fetchBalance(pubKey)
+      setNotice({
+        type: 'success',
+        message: 'Testnet account funded. Your XLM balance has been refreshed.',
+      })
+    } catch (error) {
+      setNotice({ type: 'error', message: getErrorMessage(error) })
+    } finally {
+      setFundState('idle')
+    }
   }
 
   return (
-    <div className="app-container">
-      <h1>Stellar Pay</h1>
-      <p style={{ color: 'rgba(255,255,255,0.6)', marginBottom: '2rem' }}>
-        Level 1 White Belt Submission
-      </p>
+    <main className="app-shell">
+      <section className="hero-panel" aria-labelledby="app-title">
+        <div className="network-pill">
+          <span className="status-dot" />
+          Stellar Testnet
+        </div>
+        <h1 id="app-title">Stellar White Belt Pay</h1>
+        <p>
+          Connect Freighter, check your testnet XLM, fund a new account, and
+          send a live payment with transaction confirmation.
+        </p>
+      </section>
 
-      <div className="card">
-        <WalletConnect 
-          pubKey={pubKey} 
-          onConnect={handleConnect} 
+      <section className="wallet-panel" aria-label="Stellar wallet controls">
+        <WalletConnect
+          pubKey={pubKey}
+          onConnect={handleConnect}
           onDisconnect={handleDisconnect}
-          loading={loading}
+          loading={walletState === 'connecting'}
         />
 
-        {pubKey && (
-          <div style={{ marginTop: '1.5rem', padding: '1rem', background: 'rgba(0,0,0,0.2)', borderRadius: '8px' }}>
-            <p style={{ fontSize: '0.9em', color: 'rgba(255,255,255,0.7)', margin: '0 0 0.5rem 0' }}>Connected Address:</p>
-            <p style={{ margin: '0 0 1rem 0', wordBreak: 'break-all', fontFamily: 'monospace' }}>
-              {pubKey.substring(0,6)}...{pubKey.substring(pubKey.length-6)}
-            </p>
-            
-            <p style={{ fontSize: '0.9em', color: 'rgba(255,255,255,0.7)', margin: '0 0 0.5rem 0' }}>Testnet Balance:</p>
-            <h2 style={{ margin: 0, color: '#10b981' }}>{balance !== null ? `${balance} XLM` : 'Loading...'}</h2>
+        {notice && (
+          <div className={`notice notice-${notice.type}`} role="status">
+            {notice.message}
           </div>
         )}
 
-        {pubKey && <PaymentForm pubKey={pubKey} server={server} onTransactionSuccess={() => fetchBalance(pubKey)} />}
-      </div>
-    </div>
+        {pubKey && (
+          <div className="account-summary">
+            <div>
+              <span className="label">Connected address</span>
+              <a
+                className="mono-link"
+                href={`${EXPLORER_ACCOUNT_URL}/${pubKey}`}
+                target="_blank"
+                rel="noreferrer"
+                title={pubKey}
+              >
+                {shortenAddress(pubKey)}
+              </a>
+            </div>
+
+            <div>
+              <span className="label">Freighter network</span>
+              <strong className={isTestnet ? 'positive-text' : 'danger-text'}>
+                {network?.network || 'Unknown'}
+              </strong>
+            </div>
+
+            <div className="balance-block">
+              <span className="label">XLM balance</span>
+              <strong>
+                {balanceState === 'loading' && 'Loading...'}
+                {balanceState === 'ready' && `${Number(balance).toFixed(4)} XLM`}
+                {balanceState === 'unfunded' && '0.0000 XLM'}
+                {balanceState === 'blocked' && 'Switch to Testnet'}
+                {balanceState === 'error' && 'Unavailable'}
+              </strong>
+              {balanceState === 'unfunded' && (
+                <span className="helper-text">This testnet account has not been funded yet.</span>
+              )}
+            </div>
+
+            {isTestnet && (
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={handleFundWallet}
+                disabled={fundState === 'funding'}
+              >
+                {fundState === 'funding' ? 'Funding...' : 'Fund with Friendbot'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {pubKey && isTestnet && (
+          <PaymentForm
+            pubKey={pubKey}
+            server={server}
+            onTransactionSuccess={() => fetchBalance(pubKey)}
+          />
+        )}
+      </section>
+    </main>
   )
 }
 
