@@ -3,7 +3,6 @@
 > **Level 1 — White Belt** · Stellar Developer Program
 
 **🌐 Live Demo:** [https://level-1-white-belt.vercel.app/](https://level-1-white-belt.vercel.app/)  
-**📦 Repository:** [https://github.com/anukri7970/Level-1---White-Belt](https://github.com/anukri7970/Level-1---White-Belt)
 
 ---
 
